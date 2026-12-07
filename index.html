@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>godlinker — генератор ссылок</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: "Segoe UI", system-ui, sans-serif;
+    background: linear-gradient(160deg, #141414 0%, #0a0a0a 100%);
+    color: #fff; min-height: 100vh;
+    display: flex; align-items: center; justify-content: center; padding: 20px;
+  }
+  .card {
+    background: #161616; border: 1px solid #2a2a2a; border-radius: 16px;
+    padding: 44px 32px; width: 100%; max-width: 520px;
+    box-shadow: 0 20px 60px rgba(0,0,0,.5); text-align: center;
+  }
+  h1 {
+    font-size: 34px; letter-spacing: 3px;
+    background: linear-gradient(90deg, #fff 0%, #bdbdbd 50%, #fff 100%);
+    -webkit-background-clip: text; background-clip: text;
+    color: transparent; margin-bottom: 4px;
+  }
+  .tagline { font-size: 15px; color: #cfcfcf; font-style: italic; letter-spacing: 1px; margin-bottom: 24px; }
+  [hidden] { display: none !important; }
+  button.big {
+    width: 100%; background: #ededed; border: none; border-radius: 10px;
+    color: #111; font-size: 16px; font-weight: 700; padding: 14px;
+    cursor: pointer; transition: background .15s;
+  }
+  button.big:hover { background: #fff; }
+  button.big:disabled { opacity: .5; }
+  .error { color: #ff6b6b; font-size: 13px; margin-top: 12px; min-height: 18px; }
+  .result {
+    margin-top: 24px; background: #0d0d0d; border: 1px solid #2a2a2a;
+    border-radius: 10px; padding: 16px;
+  }
+  .label { font-size: 12px; color: #777; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px; }
+  .link-text {
+    font-family: Consolas, monospace; font-size: 15px; color: #d4d4d4;
+    word-break: break-all; user-select: all; line-height: 1.5;
+  }
+  button.copy {
+    margin-top: 14px; background: #2a2a2a; border: none; border-radius: 8px;
+    color: #fff; padding: 9px 18px; cursor: pointer; font-size: 14px;
+  }
+  .status {
+    margin-top: 18px; background: #0d0d0d; border: 1px solid #2a2a2a;
+    border-radius: 10px; padding: 16px;
+  }
+  .waiting { font-size: 13px; color: #999; letter-spacing: 1px; text-transform: uppercase; }
+  .token-value {
+    font-family: Consolas, monospace; font-size: 20px; letter-spacing: 4px;
+    font-weight: 700; color: #6bff9e; user-select: all; cursor: pointer;
+  }
+  .token-hint { font-size: 12px; color: #555; margin-top: 8px; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>godlinker</h1>
+    <p class="tagline">— ссылки, которым верят —</p>
+
+    <button class="big" id="makeBtn">Создать ссылку</button>
+    <div class="error" id="appError"></div>
+
+    <div class="result" id="result" hidden>
+      <div class="label">Ваша ссылка</div>
+      <div class="link-text" id="linkText"></div>
+      <button class="copy" id="copyBtn">Копировать</button>
+    </div>
+
+    <div class="status" id="status" hidden>
+      <div class="waiting" id="waiting">ожидание перехода по ссылке…</div>
+      <div id="gotToken" hidden>
+        <div class="label">токен получен</div>
+        <div class="token-value" id="tokenValue" title="Нажми, чтобы скопировать"></div>
+        <div class="token-hint">нажми на токен, чтобы скопировать</div>
+      </div>
+    </div>
+  </div>
+
+<script>
+  let currentUrl = '';
+  let currentLinkId = null;
+  let pollTimer = null;
+
+  const makeBtn = document.getElementById('makeBtn');
+  const appError = document.getElementById('appError');
+  const result = document.getElementById('result');
+  const linkText = document.getElementById('linkText');
+  const copyBtn = document.getElementById('copyBtn');
+  const statusBox = document.getElementById('status');
+  const waiting = document.getElementById('waiting');
+  const gotToken = document.getElementById('gotToken');
+  const tokenValue = document.getElementById('tokenValue');
+
+  makeBtn.addEventListener('click', make);
+
+  tokenValue.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(tokenValue.textContent.trim());
+      tokenValue.textContent += ' ✓';
+      setTimeout(() => tokenValue.textContent = tokenValue.textContent.replace(' ✓', ''), 1500);
+    } catch {}
+  });
+
+  async function make() {
+    appError.textContent = '';
+    makeBtn.disabled = true;
+    try {
+      const r = await fetch('/api/generate-link', { method: 'POST' });
+      const d = await r.json();
+      currentUrl = d.url;
+      currentLinkId = d.id;
+      linkText.textContent = currentUrl;
+      result.hidden = false;
+      copyBtn.textContent = 'Копировать';
+      gotToken.hidden = true;
+      waiting.hidden = false;
+      statusBox.hidden = false;
+      startPolling();
+    } catch {
+      appError.textContent = 'сеть недоступна, попробуйте ещё раз';
+    } finally {
+      makeBtn.disabled = false;
+    }
+  }
+
+  async function pollStatus() {
+    if (!currentLinkId) return;
+    try {
+      const r = await fetch('/api/link-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: currentLinkId }),
+      });
+      const d = await r.json();
+      if (d.clicked) {
+        stopPolling();
+        waiting.hidden = true;
+        tokenValue.textContent = d.token;
+        gotToken.hidden = false;
+      }
+    } catch {}
+  }
+
+  function startPolling() {
+    stopPolling();
+    pollStatus();
+    pollTimer = setInterval(pollStatus, 4000);
+  }
+
+  function stopPolling() {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  }
+
+  copyBtn.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(currentUrl); }
+    catch {
+      const ta = document.createElement('textarea');
+      ta.value = currentUrl;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    copyBtn.textContent = 'Скопировано ✓';
+  });
+</script>
+</body>
+</html>
